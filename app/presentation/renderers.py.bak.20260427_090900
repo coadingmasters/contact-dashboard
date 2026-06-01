@@ -1,0 +1,1126 @@
+from __future__ import annotations
+
+import html
+import json
+from typing import Any
+
+
+def h(value: Any) -> str:
+    return html.escape(str(value or ""))
+
+
+def fmt(value: Any) -> str:
+    try:
+        return f"{int(value):,}"
+    except Exception:
+        return "0"
+
+
+def json_default(value: Any) -> Any:
+    try:
+        return float(value)
+    except Exception:
+        return str(value)
+
+
+def pct(value: Any, total: Any) -> str:
+    try:
+        total_int = max(int(total or 0), 1)
+        value_int = max(int(value or 0), 0)
+        return f"{round((value_int / total_int) * 100)}%"
+    except Exception:
+        return "0%"
+
+
+def render_distribution_html(rows: list[dict[str, Any]], base_total: int | None = None) -> str:
+    if not rows:
+        return '<div class="empty">No records yet.</div>'
+    usable_rows = [row for row in rows if int(row.get("total", 0) or 0) > 0]
+    if not usable_rows:
+        return '<div class="empty">No records yet.</div>'
+    base = int(base_total or 0) or sum(int(row.get("total", 0) or 0) for row in usable_rows) or 1
+    max_total = max(int(row.get("total", 0)) for row in usable_rows) or 1
+    return "".join(
+        f"""
+        <div class="metric-row">
+          <div class="metric-head">
+            <strong>{h(row.get("label", ""))}</strong>
+            <span>{fmt(row.get("total", 0))} <em>{pct(row.get("total", 0), base)}</em></span>
+          </div>
+          <div class="metric-track"><div class="metric-fill" style="width:{max(8, (int(row.get('total', 0)) / max_total) * 100)}%"></div></div>
+        </div>
+        """
+        for row in usable_rows
+    )
+
+
+def render_donut_chart_html(rows: list[dict[str, Any]], base_total: int | None = None) -> str:
+    usable_rows = [row for row in rows if int(row.get("total", 0) or 0) > 0][:5]
+    if not usable_rows:
+        return '<div class="empty">No records yet.</div>'
+    colors = ["#1f6a53", "#4f8b72", "#7ea58f", "#d5a85a", "#c96d44"]
+    total = int(base_total or 0) or sum(int(row.get("total", 0) or 0) for row in usable_rows) or 1
+    cursor = 0.0
+    segments: list[str] = []
+    legends: list[str] = []
+    for index, row in enumerate(usable_rows):
+        value = int(row.get("total", 0) or 0)
+        start = cursor
+        cursor += (value / total) * 100
+        color = colors[index % len(colors)]
+        segments.append(f"{color} {start:.2f}% {cursor:.2f}%")
+        legends.append(
+            f"""
+            <div class="legend-row">
+              <span class="legend-swatch" style="background:{color}"></span>
+              <span class="legend-label">{h(row.get("label", ""))}</span>
+              <strong>{fmt(value)}</strong>
+              <em>{pct(value, total)}</em>
+            </div>
+            """
+        )
+    chart_style = "background: conic-gradient(" + ", ".join(segments) + ");"
+    return f"""
+    <div class="donut-wrap">
+      <div class="donut-chart" style="{chart_style}">
+        <div class="donut-hole">
+          <span>Total</span>
+          <strong>{fmt(total)}</strong>
+        </div>
+      </div>
+      <div class="legend-list">{''.join(legends)}</div>
+    </div>
+    """
+
+
+def render_overview_stats_html(payload: dict[str, Any] | None = None) -> str:
+    stats = (payload or {}).get("stats", {})
+    cards = [
+        ("Directory Size", stats.get("dataset_contacts", 0), "Total contacts currently available"),
+        ("With Email", stats.get("contacts_with_email", 0), "Contacts with at least one email"),
+        ("With Phone", stats.get("contacts_with_any_phone", 0), "Contacts with mobile or phone"),
+        ("Email + Phone", stats.get("contacts_with_email_and_phone", 0), "Best direct-reach subset"),
+        ("Company-Backed", stats.get("company_backed_contacts", 0), "Records with company names"),
+        ("Source-Backed", stats.get("source_backed_contacts", 0), "Records with a known source"),
+    ]
+    return "".join(
+        f"""
+        <article class="stat-card">
+          <div class="stat-label">{h(label)}</div>
+          <div class="stat-value">{fmt(value)}</div>
+          <div class="stat-note">{h(note)}</div>
+        </article>
+        """
+        for label, value, note in cards
+    )
+
+
+def render_search_stats_html(payload: dict[str, Any] | None = None) -> str:
+    stats = (payload or {}).get("stats", {})
+    stats_mode = str((payload or {}).get("stats_mode") or "").strip()
+    visible_mode = stats_mode == "visible_results"
+    cards = [
+        (
+            "Visible Records" if visible_mode else "Matching Records",
+            stats.get("total_matches", 0),
+            "Records currently shown in the result list" if visible_mode else "Total matched records across the full search",
+        ),
+        (
+            "With Email",
+            stats.get("contacts_with_email", 0),
+            "Email coverage in the current group",
+        ),
+        (
+            "With Phone",
+            stats.get("contacts_with_any_phone", 0),
+            "Phone coverage in the current group",
+        ),
+        (
+            "Email + Phone",
+            stats.get("contacts_with_email_and_phone", 0),
+            "Best direct-reach subset in the current group",
+        ),
+        (
+            "Company-Backed",
+            stats.get("company_backed_contacts", 0),
+            "Records with company names",
+        ),
+        (
+            "Source-Backed",
+            stats.get("source_backed_contacts", 0),
+            "Records with a known source",
+        ),
+    ]
+    return "".join(
+        f"""
+        <article class="stat-card">
+          <div class="stat-label">{h(label)}</div>
+          <div class="stat-value">{fmt(value)}</div>
+          <div class="stat-note">{h(note)}</div>
+        </article>
+        """
+        for label, value, note in cards
+    )
+
+
+def render_results_html(rows: list[dict[str, Any]], active_id: int | None) -> str:
+    if not rows:
+        return '<div class="empty large-empty">No matching contacts found. Try a broader role, company, or location.</div>'
+    return f"""
+    <div class="results-table-wrap">
+      <table class="results-table">
+        <thead>
+          <tr>
+            <th>Contact</th>
+            <th>Company</th>
+            <th>Location</th>
+            <th>Email</th>
+            <th>Status</th>
+            <th>Score</th>
+          </tr>
+        </thead>
+        <tbody>
+          {''.join(
+              f'''
+              <tr class="results-row {'active' if active_id == int(row.get("id") or 0) else ''}" data-id="{row.get("id")}">
+                <td>
+                  <div class="cell-primary">{h(row.get("name") or "Unnamed contact")}</div>
+                  <div class="cell-secondary">{h(row.get("job_title") or "Unknown title")}</div>
+                </td>
+                <td>{h(row.get("company") or "Independent")}</td>
+                <td>{h(row.get("location") or "Unknown location")}</td>
+                <td>{h(row.get("email") or "Unavailable")}</td>
+                <td><span class="status-pill">{h(row.get("email_verification_status") or "unverified")}</span></td>
+                <td>{h(row.get("contact_score") or 0)}/99</td>
+              </tr>
+              '''
+              for row in rows
+          )}
+        </tbody>
+      </table>
+    </div>
+    """
+
+
+def render_profile_html(payload: dict[str, Any] | None) -> str:
+    if not payload or payload.get("error"):
+        return """
+        <div class="panel-eyebrow">Profile</div>
+        <h2 class="profile-name">Select a contact</h2>
+        <div class="empty">Choose a result to see contact details.</div>
+        """
+    contact = payload["contact"]
+    return f"""
+    <div class="panel-eyebrow">Profile</div>
+    <h2 class="profile-name">{h(contact.get("name"))}</h2>
+    <div class="profile-role">{h(contact.get("job_title") or "Unknown title")}</div>
+    <div class="tag-row">
+      <span class="tag">{h(contact.get("email_verification_status") or "unverified")}</span>
+      <span class="tag">{h(contact.get("contact_score") or 0)}/99 score</span>
+    </div>
+    <div class="detail-grid">
+      <div class="detail-item"><span>Email</span><strong>{h(contact.get("email") or "Unavailable")}</strong></div>
+      <div class="detail-item"><span>Phone</span><strong>{h(contact.get("phone") or "Unavailable")}</strong></div>
+      <div class="detail-item"><span>Company</span><strong>{h(contact.get("company") or "Independent")}</strong></div>
+      <div class="detail-item"><span>Location</span><strong>{h(contact.get("location") or "Unknown")}</strong></div>
+      <div class="detail-item"><span>Industry</span><strong>{h(contact.get("industry") or "Unknown")}</strong></div>
+      <div class="detail-item"><span>Source</span><strong>{h(contact.get("source") or "Not recorded")}</strong></div>
+    </div>
+    """
+
+
+def render_filter_chips(filters: dict[str, Any] | None = None) -> str:
+    labels = {
+        "q": "Query",
+        "profession": "Role",
+        "industry": "Industry",
+        "location": "Location",
+        "email_domain": "Email domain",
+        "company": "Company",
+        "seniority": "Seniority",
+    }
+    chips = []
+    for key, label in labels.items():
+        value = (filters or {}).get(key)
+        if value:
+            chips.append(f'<span class="filter-chip"><span>{h(label)}</span><strong>{h(value)}</strong></span>')
+    return "".join(chips) or '<span class="filter-chip muted">No extra filters</span>'
+
+
+def render_login_page(error: str = "") -> str:
+    error_html = f'<div class="login-error">{h(error)}</div>' if error else ""
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ECB dashboard login</title>
+  <style>
+    :root {{
+      --bg: #f6f3ee;
+      --panel: #fffdf9;
+      --text: #18221d;
+      --muted: #6f766f;
+      --line: rgba(28, 42, 34, 0.10);
+      --accent: #1f6a53;
+      --shadow: 0 24px 70px rgba(48, 43, 33, 0.10);
+    }}
+    * {{ box-sizing: border-box; }}
+    body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; background: radial-gradient(circle at top, #fbf7ef 0, var(--bg) 55%); color: var(--text); font-family: "IBM Plex Sans", "Segoe UI", sans-serif; }}
+    .login-shell {{ width: min(460px, calc(100vw - 32px)); background: var(--panel); border: 1px solid var(--line); border-radius: 28px; box-shadow: var(--shadow); padding: 34px; }}
+    h1 {{ margin: 10px 0 8px; font: 600 34px/1.02 "IBM Plex Serif", Georgia, serif; letter-spacing: -0.04em; }}
+    p {{ margin: 0 0 22px; color: var(--muted); }}
+    .eyebrow {{ font-size: 11px; text-transform: uppercase; letter-spacing: 0.16em; color: var(--accent); font-weight: 700; }}
+    form {{ display: grid; gap: 14px; }}
+    label {{ display: grid; gap: 7px; font-size: 13px; color: var(--muted); }}
+    input {{ width: 100%; padding: 14px 15px; border-radius: 14px; border: 1px solid var(--line); background: #fff; font: inherit; }}
+    button {{ padding: 14px 16px; border: 0; border-radius: 14px; background: var(--accent); color: white; font: 600 15px/1 "IBM Plex Sans", sans-serif; cursor: pointer; }}
+    .login-error {{ margin-bottom: 14px; padding: 12px 14px; border-radius: 12px; background: #fff1ef; color: #9c2f1e; border: 1px solid rgba(156, 47, 30, 0.18); }}
+  </style>
+</head>
+<body>
+  <main class="login-shell">
+    <div class="eyebrow">Secure Access</div>
+    <h1>ECB dashboard login</h1>
+    <p>Sign in to access contact search, filtered analytics, and exports.</p>
+    {error_html}
+    <form method="post" action="/dashboards/login">
+      <label>Email
+        <input type="email" name="email" autocomplete="username" required>
+      </label>
+      <label>Password
+        <input type="password" name="password" autocomplete="current-password" required>
+      </label>
+      <button type="submit">Sign In</button>
+    </form>
+  </main>
+</body>
+</html>"""
+
+
+def render_dashboard_page(
+    state: dict[str, Any],
+    q: str = "",
+    profession: str = "",
+    industry: str = "",
+    location: str = "",
+    email_domain: str = "",
+    company: str = "",
+    current_user_email: str = "",
+) -> str:
+    initial_overview = state.get("initial_overview") or {}
+    initial_search = state.get("initial_search") or {}
+    initial_search_overview = (state.get("initial_search_overview") or {}).get("payload") or {}
+    initial_profile = state.get("initial_profile")
+    active_id = initial_profile.get("contact", {}).get("id") if initial_profile else None
+    filters_present = bool(initial_search)
+    initial_state_json = json.dumps(
+        {
+            "overview": initial_overview,
+            "search": initial_search,
+            "searchOverview": initial_search_overview,
+            "profile": initial_profile,
+        },
+        default=json_default,
+    ).replace("</", "<\\/")
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ECB dashboard</title>
+  <style>
+    :root {{
+      --bg: #f3f4f6;
+      --panel: #ffffff;
+      --panel-strong: #f8f9fb;
+      --text: #202124;
+      --muted: #68707a;
+      --line: #d9dde3;
+      --line-soft: #eceff3;
+      --accent: #3f4650;
+      --accent-soft: #f0f2f5;
+      --shadow: 0 10px 28px rgba(31, 35, 40, 0.08);
+      --radius: 8px;
+    }}
+    * {{ box-sizing: border-box; }}
+    body {{ margin: 0; color: var(--text); background: var(--bg); font-family: Arial, "Helvetica Neue", sans-serif; }}
+    button, input, summary {{ font: inherit; }}
+    button, summary {{ touch-action: manipulation; }}
+    .shell {{ width: min(1220px, calc(100vw - 28px)); margin: 0 auto; padding: 16px 0 42px; }}
+    .topbar {{ display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 22px; }}
+    .brand {{ font: 700 14px/1 Arial, sans-serif; color: var(--text); }}
+    .topbar-right {{ display: flex; align-items: center; gap: 12px; color: var(--muted); }}
+    .logout-form {{ margin: 0; }}
+    .ghost-btn, .primary-btn, .tool-btn {{ border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 8px; padding: 10px 14px; cursor: pointer; min-height: 40px; }}
+    .ghost-btn:hover, .primary-btn:hover, .tool-btn:hover, .example-chip:hover, .suggestion-card:hover {{ border-color: #b8bec7; box-shadow: 0 1px 2px rgba(31,35,40,0.08); }}
+    .primary-btn {{ background: #202124; color: #fff; border-color: #202124; font-weight: 700; }}
+    .hero {{ margin: 0 auto 18px; max-width: 860px; text-align: center; transition: max-width 160ms ease; }}
+    .hero.compact {{ max-width: none; text-align: left; }}
+    .panel, .sidebar-panel, .stat-card, .filter-panel, .suggestion-strip {{ background: var(--panel); border: 1px solid var(--line); }}
+    .panel, .sidebar-panel, .filter-panel, .suggestion-strip {{ border-radius: var(--radius); }}
+    .eyebrow {{ font-size: 11px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); font-weight: 700; }}
+    h1 {{ margin: 0 0 20px; font: 700 clamp(38px, 7vw, 72px)/1 Arial, sans-serif; letter-spacing: 0; color: var(--text); }}
+    .hero.compact h1 {{ display: none; }}
+    .hero-copy {{ display: none; }}
+    .search-grid {{ display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: start; }}
+    .hero:not(.compact) .search-grid {{ grid-template-columns: minmax(0, 640px) auto; justify-content: center; }}
+    .field {{ width: 100%; }}
+    .field label {{ position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }}
+    .field input {{ width: 100%; min-height: 46px; padding: 0 18px; border-radius: 8px; border: 1px solid var(--line); background: #fff; color: var(--text); font-size: 16px; outline: none; box-shadow: none; }}
+    .field input:hover, .field input:focus {{ border-color: #aeb4bd; box-shadow: 0 0 0 3px rgba(32,33,36,0.07); }}
+    .actions {{ display: flex; gap: 10px; align-items: center; }}
+    .feedback {{ margin-top: 10px; color: var(--muted); min-height: 20px; font-size: 14px; }}
+    .filter-panel {{ grid-column: 1 / -1; margin-top: 2px; text-align: left; overflow: hidden; }}
+    .filter-panel summary {{ list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 14px; cursor: pointer; color: var(--text); font-weight: 700; }}
+    .filter-panel summary::-webkit-details-marker {{ display: none; }}
+    .filter-panel summary::after {{ content: "+"; color: var(--muted); font-size: 18px; }}
+    .filter-panel[open] summary::after {{ content: "-"; }}
+    .filter-grid {{ display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; padding: 0 14px 14px; }}
+    .filter-field {{ display: grid; gap: 6px; font-size: 12px; color: var(--muted); }}
+    .filter-field input {{ min-height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-strong); color: var(--text); }}
+    .active-filters {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; justify-content: flex-start; }}
+    .hero:not(.compact) .active-filters {{ justify-content: center; }}
+    .filter-chip, .tag {{ display: inline-flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel-strong); font-size: 13px; }}
+    .filter-chip span {{ color: var(--muted); }}
+    .filter-chip.muted {{ color: var(--muted); }}
+    .suggestion-strip {{ display: none; margin: 0 0 18px; padding: 14px; }}
+    .suggestion-strip.visible {{ display: block; }}
+    .suggestion-head {{ display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 10px; }}
+    .suggestion-grid {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }}
+    .suggestion-card {{ min-height: 48px; text-align: left; border: 1px solid var(--line); background: var(--panel-strong); border-radius: 8px; padding: 10px 12px; cursor: pointer; color: var(--text); }}
+    .suggestion-card span {{ display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 4px; }}
+    .search-insights {{ display: none; gap: 18px; margin-bottom: 18px; }}
+    .search-insights.visible {{ display: grid; }}
+    .stats-grid {{ display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }}
+    .stat-card {{ border-radius: 8px; padding: 16px; border: 0; color: #fff; min-height: 128px; }}
+    .stat-card:nth-child(6n+1) {{ background: #2563eb; }}
+    .stat-card:nth-child(6n+2) {{ background: #059669; }}
+    .stat-card:nth-child(6n+3) {{ background: #dc2626; }}
+    .stat-card:nth-child(6n+4) {{ background: #7c3aed; }}
+    .stat-card:nth-child(6n+5) {{ background: #c2410c; }}
+    .stat-card:nth-child(6n+6) {{ background: #0f766e; }}
+    .stat-label {{ font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em; color: rgba(255,255,255,0.78); }}
+    .stat-value {{ margin-top: 10px; font-size: 28px; line-height: 1; font-weight: 700; letter-spacing: 0; }}
+    .stat-note {{ margin-top: 8px; font-size: 13px; color: rgba(255,255,255,0.82); }}
+    .breakdown-grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }}
+    .panel {{ padding: 18px; }}
+    .panel-head {{ display: flex; justify-content: space-between; gap: 12px; align-items: baseline; margin-bottom: 14px; }}
+    .panel-title {{ margin: 0; font-size: 18px; letter-spacing: 0; }}
+    .panel-meta {{ color: var(--muted); font-size: 13px; }}
+    .metric-row {{ display: grid; gap: 7px; margin-bottom: 12px; }}
+    .metric-head {{ display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }}
+    .metric-head em {{ font-style: normal; color: var(--muted); margin-left: 6px; }}
+    .metric-track {{ height: 10px; border-radius: 999px; background: var(--line-soft); overflow: hidden; }}
+    .metric-fill {{ height: 100%; border-radius: inherit; background: linear-gradient(90deg, #6b7280, #111827); }}
+    .donut-wrap {{ display: grid; grid-template-columns: minmax(180px, 220px) minmax(0, 1fr); gap: 20px; align-items: center; }}
+    .donut-chart {{ width: 180px; height: 180px; border-radius: 50%; display: grid; place-items: center; margin: 0 auto; }}
+    .donut-hole {{ width: 108px; height: 108px; border-radius: 50%; background: var(--panel-strong); display: grid; place-items: center; text-align: center; box-shadow: inset 0 0 0 1px var(--line); }}
+    .donut-hole span {{ display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.14em; color: var(--muted); }}
+    .donut-hole strong {{ display: block; margin-top: 4px; font-size: 24px; letter-spacing: -0.04em; }}
+    .legend-list {{ display: grid; gap: 10px; }}
+    .legend-row {{ display: grid; grid-template-columns: 12px minmax(0, 1fr) auto auto; gap: 10px; align-items: center; font-size: 13px; }}
+    .legend-swatch {{ width: 12px; height: 12px; border-radius: 999px; }}
+    .legend-label {{ min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+    .legend-row em {{ font-style: normal; color: var(--muted); }}
+    .workspace {{ display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(320px, 0.9fr); gap: 18px; align-items: start; margin-bottom: 18px; }}
+    .results-panel, .sidebar-stack {{ display: grid; gap: 18px; }}
+    .results-toolbar {{ display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 14px; }}
+    .results-table-wrap {{ overflow: auto; }}
+    .results-table {{ width: 100%; border-collapse: collapse; }}
+    .results-table th, .results-table td {{ padding: 14px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }}
+    .results-table th {{ color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em; font-weight: 600; }}
+    .results-row {{ cursor: pointer; transition: background 140ms ease; }}
+    .results-row:hover, .results-row.active {{ background: var(--accent-soft); }}
+    .cell-primary {{ font-weight: 600; }}
+    .cell-secondary {{ margin-top: 4px; color: var(--muted); font-size: 13px; }}
+    .status-pill {{ display: inline-flex; align-items: center; padding: 5px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel-strong); color: var(--muted); font-size: 12px; white-space: nowrap; }}
+    .pagination {{ display: flex; justify-content: space-between; gap: 12px; margin-top: 14px; }}
+    .sidebar-panel {{ padding: 20px; border-radius: 8px; position: sticky; top: 18px; }}
+    .panel-eyebrow {{ font-size: 11px; text-transform: uppercase; letter-spacing: 0.16em; color: var(--accent); font-weight: 700; }}
+    .profile-name {{ margin: 10px 0 6px; font: 600 28px/1.1 Arial, sans-serif; letter-spacing: 0; }}
+    .profile-role {{ color: var(--muted); margin-bottom: 14px; }}
+    .tag-row {{ display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }}
+    .detail-grid {{ display: grid; gap: 10px; }}
+    .detail-item {{ display: grid; gap: 4px; padding: 10px 0; border-bottom: 1px solid var(--line); }}
+    .detail-item span {{ color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.14em; }}
+    .empty-state {{ display: grid; gap: 16px; padding: 34px; text-align: left; }}
+    .example-row {{ display: flex; flex-wrap: wrap; gap: 10px; }}
+    .example-chip {{ padding: 10px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel-strong); color: var(--text); cursor: pointer; }}
+    .empty, .muted {{ color: var(--muted); }}
+    .large-empty {{ padding: 24px 8px; }}
+    .subtle-card {{ padding: 18px; border-radius: 8px; background: #fff; border: 1px solid var(--line); margin-bottom: 18px; }}
+    @media (max-width: 1120px) {{
+      .actions {{ grid-column: 1 / -1; }}
+      .stats-grid {{ grid-template-columns: repeat(3, minmax(0, 1fr)); }}
+      .suggestion-grid {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
+      .filter-grid {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
+      .workspace {{ grid-template-columns: 1fr; }}
+      .sidebar-panel {{ position: static; }}
+    }}
+    @media (max-width: 760px) {{
+      .shell {{ width: min(100% - 20px, 1220px); }}
+      .search-grid, .hero:not(.compact) .search-grid {{ grid-template-columns: 1fr; }}
+      .stats-grid, .breakdown-grid {{ grid-template-columns: 1fr; }}
+      .suggestion-grid, .filter-grid {{ grid-template-columns: 1fr; }}
+      .donut-wrap {{ grid-template-columns: 1fr; }}
+      .topbar {{ align-items: flex-start; flex-direction: column; }}
+      .results-toolbar, .pagination {{ flex-direction: column; align-items: stretch; }}
+      .results-table thead {{ display: none; }}
+      .results-table, .results-table tbody, .results-table tr, .results-table td {{ display: block; width: 100%; }}
+      .results-table tr {{ border: 1px solid var(--line); border-radius: 8px; margin-bottom: 10px; background: #fff; }}
+      .results-table td {{ border: 0; padding: 8px 10px; }}
+    }}
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="topbar">
+      <div class="brand">ECB dashboard</div>
+      <div class="topbar-right">
+        <span>{h(current_user_email)}</span>
+        <form class="logout-form" method="post" action="/dashboards/logout">
+          <button type="submit" class="ghost-btn">Log Out</button>
+        </form>
+      </div>
+    </div>
+
+    <section id="heroSection" class="hero {'compact' if filters_present else ''}">
+      <h1>ECB dashboard</h1>
+      <div class="hero-copy">Search contacts and review the matching stats.</div>
+      <form id="searchForm" class="search-grid">
+        <div class="field">
+          <label for="query">Search</label>
+          <input id="query" name="q" value="{h(q)}" placeholder="Search contacts" list="suggestions">
+          <datalist id="suggestions"></datalist>
+        </div>
+        <div class="actions">
+          <button id="searchBtn" type="submit" class="primary-btn">Search</button>
+        </div>
+        <details class="filter-panel">
+          <summary>Filters</summary>
+          <div class="filter-grid">
+            <label class="filter-field">Role
+              <input id="profession" value="{h(profession)}" placeholder="teacher, owner, director">
+            </label>
+            <label class="filter-field">Industry
+              <input id="industry" value="{h(industry)}" placeholder="real estate, education">
+            </label>
+            <label class="filter-field">Location
+              <input id="location" value="{h(location)}" placeholder="usa, chicago, lahore">
+            </label>
+            <label class="filter-field">Company
+              <input id="company" value="{h(company)}" placeholder="remax, google">
+            </label>
+            <label class="filter-field">Email domain
+              <input id="emailDomain" value="{h(email_domain)}" placeholder="gmail.com">
+            </label>
+          </div>
+        </details>
+      </form>
+      <div id="feedback" class="feedback">{h('Search the contact base and then review the matched group in detail.' if not filters_present else 'Showing matching records for the current search.')}</div>
+      <div id="activeFilters" class="active-filters">{render_filter_chips(initial_search.get("applied_filters"))}</div>
+    </section>
+
+    <section id="suggestionStrip" class="suggestion-strip {'visible' if filters_present else ''}">
+      <div class="suggestion-head">
+        <div>
+          <div class="eyebrow">Suggestions</div>
+          <div class="muted">Refine the current search with one click.</div>
+        </div>
+      </div>
+      <div id="suggestionBoxes" class="suggestion-grid"></div>
+    </section>
+
+    <section id="overviewInsights" class="search-insights {'visible' if not filters_present else ''}">
+      <div class="stats-grid" id="overviewStats">{render_overview_stats_html(initial_overview if not filters_present else None)}</div>
+      <div class="breakdown-grid">
+        <div class="panel">
+          <div class="panel-head"><h2 class="panel-title">Contactability Mix</h2><div class="panel-meta">Directory overview</div></div>
+          <div id="overviewContactMix">{render_donut_chart_html(initial_overview.get("channel_coverage", []), (initial_overview.get("stats") or {}).get("dataset_contacts", 0)) if not filters_present else '<div class="empty">Run a search to load stats.</div>'}</div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2 class="panel-title">Source Mix</h2><div class="panel-meta">Directory overview</div></div>
+          <div id="overviewSourceMix">{render_donut_chart_html(initial_overview.get("source_mix", []), (initial_overview.get("stats") or {}).get("dataset_contacts", 0)) if not filters_present else '<div class="empty">Run a search to load stats.</div>'}</div>
+        </div>
+      </div>
+      <div class="breakdown-grid">
+        <div class="panel">
+          <div class="panel-head"><h2 class="panel-title">Top Roles</h2><div class="panel-meta">Directory overview</div></div>
+          <div id="overviewTopTitles">{render_distribution_html(initial_overview.get("top_job_titles", []), (initial_overview.get("stats") or {}).get("dataset_contacts", 0)) if not filters_present else '<div class="empty">Run a search to load stats.</div>'}</div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2 class="panel-title">Top Industries</h2><div class="panel-meta">Directory overview</div></div>
+          <div id="overviewTopIndustries">{render_distribution_html(initial_overview.get("top_industries", []), (initial_overview.get("stats") or {}).get("dataset_contacts", 0)) if not filters_present else '<div class="empty">Run a search to load stats.</div>'}</div>
+        </div>
+      </div>
+      <div class="breakdown-grid">
+        <div class="panel">
+          <div class="panel-head"><h2 class="panel-title">Top Locations</h2><div class="panel-meta">Directory overview</div></div>
+          <div id="overviewTopCountries">{render_distribution_html(initial_overview.get("top_countries", []), (initial_overview.get("stats") or {}).get("dataset_contacts", 0)) if not filters_present else '<div class="empty">Run a search to load stats.</div>'}</div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2 class="panel-title">Verification Status</h2><div class="panel-meta">Directory overview</div></div>
+          <div id="overviewVerification">{render_distribution_html(initial_overview.get("verification_status", []), (initial_overview.get("stats") or {}).get("dataset_contacts", 0)) if not filters_present else '<div class="empty">Run a search to load stats.</div>'}</div>
+        </div>
+      </div>
+    </section>
+
+    {f'''
+    <section class="subtle-card empty-state" id="emptyState">
+      <div class="eyebrow">Getting Started</div>
+      <h2 style="margin:0;font:500 24px/1.2 Arial, sans-serif;letter-spacing:0;">Popular searches</h2>
+      <div class="muted">Use the main search box for roles, companies, industries, and locations.</div>
+      <div class="example-row">
+        <button class="example-chip" data-query="teacher in usa">teacher in usa</button>
+        <button class="example-chip" data-query="real estate at remax">real estate at remax</button>
+        <button class="example-chip" data-query="marketing director in chicago">marketing director in chicago</button>
+      </div>
+    </section>
+    ''' if not filters_present else ''}
+
+    <section class="workspace">
+      <div class="results-panel">
+        <div class="panel">
+          <div class="results-toolbar">
+            <div>
+              <div class="eyebrow">Results</div>
+              <div id="pageMeta" class="muted">{h(f"{len(initial_search.get('results', []))} visible results" if filters_present else "Run a search to load results")}</div>
+            </div>
+            <div class="actions">
+              <button id="aiBtn" type="button" class="tool-btn">AI Insight</button>
+              <button id="inlineExportBtn" type="button" class="tool-btn">Export</button>
+            </div>
+          </div>
+          <div id="matchMeta" class="muted">{h("Filtered result set" if filters_present else "")}</div>
+          <div id="results">{render_results_html(initial_search.get('results', []), active_id) if filters_present else '<div class="empty large-empty">Search results will appear here.</div>'}</div>
+          <div class="pagination">
+            <button id="prevPage" class="ghost-btn">Previous</button>
+            <button id="nextPage" class="ghost-btn">Next</button>
+          </div>
+        </div>
+      </div>
+      <div class="sidebar-stack">
+        <aside class="sidebar-panel" id="profilePanel">{render_profile_html(initial_profile)}</aside>
+        <aside class="sidebar-panel">
+          <div class="panel-eyebrow">AI Insight</div>
+          <div id="aiPanel" class="muted">Run AI Insight to get a short grounded read on the current search.</div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="searchInsights" class="search-insights {'visible' if filters_present else ''}">
+      <div class="stats-grid" id="searchStats">{render_search_stats_html(initial_search_overview if filters_present else None)}</div>
+      <div class="breakdown-grid">
+        <div class="panel">
+          <div class="panel-head"><h2 class="panel-title">Top Roles</h2><div id="searchOverviewMeta" class="panel-meta">{h(initial_search_overview.get("stats_note") or ("Current search" if filters_present else "Run a search to load stats"))}</div></div>
+          <div id="searchTopTitles">{render_distribution_html(initial_search_overview.get("top_job_titles", []), (initial_search_overview.get("stats") or {}).get("total_matches", 0)) if filters_present else '<div class="empty">Run a search to see matching role patterns.</div>'}</div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2 class="panel-title">Contactability Mix</h2><div class="panel-meta">Current search</div></div>
+          <div id="searchContactMix">{render_donut_chart_html(initial_search_overview.get("channel_coverage", []), (initial_search_overview.get("stats") or {}).get("total_matches", 0)) if filters_present else '<div class="empty">Run a search to see contactability mix.</div>'}</div>
+        </div>
+      </div>
+      <div class="breakdown-grid">
+        <div class="panel">
+          <div class="panel-head"><h2 class="panel-title">Top Industries</h2><div class="panel-meta">Current search</div></div>
+          <div id="searchTopIndustries">{render_distribution_html(initial_search_overview.get("top_industries", []), (initial_search_overview.get("stats") or {}).get("total_matches", 0)) if filters_present else '<div class="empty">Run a search to see matching industry patterns.</div>'}</div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2 class="panel-title">Top Locations</h2><div class="panel-meta">Current search</div></div>
+          <div id="searchTopCountries">{render_distribution_html(initial_search_overview.get("top_countries", []), (initial_search_overview.get("stats") or {}).get("total_matches", 0)) if filters_present else '<div class="empty">Run a search to see matching location patterns.</div>'}</div>
+        </div>
+      </div>
+      <div class="breakdown-grid">
+        <div class="panel">
+          <div class="panel-head"><h2 class="panel-title">Source Mix</h2><div class="panel-meta">Current search</div></div>
+          <div id="searchSourceMix">{render_donut_chart_html(initial_search_overview.get("source_mix", []), (initial_search_overview.get("stats") or {}).get("total_matches", 0)) if filters_present else '<div class="empty">Run a search to see source distribution.</div>'}</div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2 class="panel-title">Search Snapshot</h2><div class="panel-meta">Current search</div></div>
+          <div id="searchSummaryCard" class="muted" style="line-height:1.7;">{h(initial_search_overview.get("stats_note") or "Run a search to see how the current result group is composed.")}</div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script id="initial-state" type="application/json">{initial_state_json}</script>
+  <script>
+    const initialState = JSON.parse(document.getElementById("initial-state").textContent);
+    const state = {{
+      overview: initialState.overview || null,
+      page: 1,
+      cursor: "",
+      nextCursor: (initialState.search || {{}}).next_cursor || null,
+      hasMore: Boolean((initialState.search || {{}}).has_more),
+      cursorStack: [],
+      activeId: (initialState.profile || {{}}).contact ? (initialState.profile || {{}}).contact.id : null,
+      searchToken: (initialState.search || {{}}).search_token || "",
+      currentResults: (initialState.search || {{}}).results || [],
+      currentRuntime: (initialState.search || {{}}).runtime || {{}},
+      currentFilters: (initialState.search || {{}}).applied_filters || {{}},
+      currentSearchStats: initialState.searchOverview || null,
+      loading: false
+    }};
+
+    const els = {{
+      query: document.getElementById("query"),
+      heroSection: document.getElementById("heroSection"),
+      profession: document.getElementById("profession"),
+      industry: document.getElementById("industry"),
+      location: document.getElementById("location"),
+      emailDomain: document.getElementById("emailDomain"),
+      company: document.getElementById("company"),
+      searchForm: document.getElementById("searchForm"),
+      searchBtn: document.getElementById("searchBtn"),
+      aiBtn: document.getElementById("aiBtn"),
+      inlineExportBtn: document.getElementById("inlineExportBtn"),
+      prevPage: document.getElementById("prevPage"),
+      nextPage: document.getElementById("nextPage"),
+      feedback: document.getElementById("feedback"),
+      activeFilters: document.getElementById("activeFilters"),
+      overviewInsights: document.getElementById("overviewInsights"),
+      searchInsights: document.getElementById("searchInsights"),
+      searchStats: document.getElementById("searchStats"),
+      searchOverviewMeta: document.getElementById("searchOverviewMeta"),
+      searchTopTitles: document.getElementById("searchTopTitles"),
+      searchContactMix: document.getElementById("searchContactMix"),
+      searchTopIndustries: document.getElementById("searchTopIndustries"),
+      searchTopCountries: document.getElementById("searchTopCountries"),
+      searchSourceMix: document.getElementById("searchSourceMix"),
+      searchSummaryCard: document.getElementById("searchSummaryCard"),
+      pageMeta: document.getElementById("pageMeta"),
+      matchMeta: document.getElementById("matchMeta"),
+      results: document.getElementById("results"),
+      profilePanel: document.getElementById("profilePanel"),
+      aiPanel: document.getElementById("aiPanel"),
+      suggestions: document.getElementById("suggestions"),
+      suggestionStrip: document.getElementById("suggestionStrip"),
+      suggestionBoxes: document.getElementById("suggestionBoxes"),
+      emptyState: document.getElementById("emptyState")
+    }};
+
+    function esc(value) {{
+      return String(value ?? "").replace(/[&<>"']/g, (ch) => ({{ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }})[ch]);
+    }}
+
+    function fmt(value) {{
+      return new Intl.NumberFormat("en-US").format(value || 0);
+    }}
+
+    function pct(value, total) {{
+      const safeTotal = Math.max(Number(total || 0), 1);
+      return `${{Math.round((Number(value || 0) / safeTotal) * 100)}}%`;
+    }}
+
+    function setFeedback(message, isError = false) {{
+      els.feedback.textContent = message;
+      els.feedback.style.color = isError ? "#a43c2b" : "var(--muted)";
+    }}
+
+    function paramsFromForm(cursor = "") {{
+      return new URLSearchParams({{
+        q: els.query.value.trim(),
+        profession: els.profession.value.trim(),
+        industry: els.industry.value.trim(),
+        location: els.location.value.trim(),
+        email_domain: els.emailDomain.value.trim(),
+        company: els.company.value.trim(),
+        cursor,
+        limit: "10"
+      }});
+    }}
+
+    function renderFilterChips(filters) {{
+      const labels = {{
+        q: "Query",
+        profession: "Role",
+        industry: "Industry",
+        location: "Location",
+        email_domain: "Email domain",
+        company: "Company",
+        seniority: "Seniority"
+      }};
+      const chips = Object.entries(labels)
+        .filter(([key]) => filters && filters[key])
+        .map(([key, label]) => `<span class="filter-chip"><span>${{esc(label)}}</span><strong>${{esc(filters[key])}}</strong></span>`);
+      els.activeFilters.innerHTML = chips.join("") || '<span class="filter-chip muted">No extra filters</span>';
+    }}
+
+    function fallbackSuggestions(query = "") {{
+      const base = query || "teacher";
+      return [
+        base,
+        `${{base}} with phone`,
+        `${{base}} in usa`,
+        `${{base}} at company`
+      ];
+    }}
+
+    function renderSuggestionBoxes(items, source = "Suggested") {{
+      const labels = [...new Set((items || []).map((item) => String(item || "").trim()).filter(Boolean))].slice(0, 8);
+      const finalLabels = labels.length ? labels : fallbackSuggestions(els.query.value.trim());
+      els.suggestionBoxes.innerHTML = finalLabels.map((label) => `
+        <button type="button" class="suggestion-card" data-query="${{esc(label)}}">
+          <span>${{esc(source)}}</span>
+          ${{esc(label)}}
+        </button>
+      `).join("");
+      els.suggestionStrip.classList.add("visible");
+      els.suggestionBoxes.querySelectorAll(".suggestion-card").forEach((node) => {{
+        node.addEventListener("click", () => {{
+          els.query.value = node.dataset.query || "";
+          state.cursorStack = [];
+          runSearch("", 1);
+        }});
+      }});
+    }}
+
+    async function refreshSuggestionBoxes() {{
+      const q = els.query.value.trim();
+      if (!q) {{
+        renderSuggestionBoxes(fallbackSuggestions("teacher"), "Popular");
+        return;
+      }}
+      try {{
+        const res = await fetch(`/dashboards/api/suggestions?q=${{encodeURIComponent(q)}}&kind=all&limit=12`, {{ cache: "no-store" }});
+        if (!res.ok) throw new Error("Suggestions unavailable");
+        const data = await res.json();
+        const labels = (data.suggestions || []).map((item) => item.label);
+        renderSuggestionBoxes(labels.length ? labels : fallbackSuggestions(q), "Refine");
+      }} catch (error) {{
+        renderSuggestionBoxes(fallbackSuggestions(q), "Refine");
+      }}
+    }}
+
+    function renderDistribution(target, rows, baseTotal = null) {{
+      if (!rows || !rows.length) {{
+        target.innerHTML = '<div class="empty">No records yet.</div>';
+        return;
+      }}
+      const usableRows = rows.filter((row) => Number(row.total || 0) > 0);
+      if (!usableRows.length) {{
+        target.innerHTML = '<div class="empty">No records yet.</div>';
+        return;
+      }}
+      const max = Math.max(...usableRows.map((row) => row.total), 1);
+      const total = Number(baseTotal || 0) || usableRows.reduce((sum, row) => sum + Number(row.total || 0), 0) || 1;
+      target.innerHTML = usableRows.map((row) => `
+        <div class="metric-row">
+          <div class="metric-head">
+            <strong>${{esc(row.label)}}</strong>
+            <span>${{fmt(row.total)}} <em>${{pct(row.total, total)}}</em></span>
+          </div>
+          <div class="metric-track"><div class="metric-fill" style="width:${{Math.max(8, (row.total / max) * 100)}}%"></div></div>
+        </div>
+      `).join("");
+    }}
+
+    function renderDonut(target, rows, baseTotal = null) {{
+      const usableRows = (rows || []).filter((row) => Number(row.total || 0) > 0).slice(0, 5);
+      if (!usableRows.length) {{
+        target.innerHTML = '<div class="empty">No records yet.</div>';
+        return;
+      }}
+      const colors = ["#1f6a53", "#4f8b72", "#7ea58f", "#d5a85a", "#c96d44"];
+      const total = Number(baseTotal || 0) || usableRows.reduce((sum, row) => sum + Number(row.total || 0), 0) || 1;
+      let cursor = 0;
+      const segments = [];
+      const legends = [];
+      usableRows.forEach((row, index) => {{
+        const value = Number(row.total || 0);
+        const start = cursor;
+        cursor += (value / total) * 100;
+        const color = colors[index % colors.length];
+        segments.push(`${{color}} ${{start.toFixed(2)}}% ${{cursor.toFixed(2)}}%`);
+        legends.push(`
+          <div class="legend-row">
+            <span class="legend-swatch" style="background:${{color}}"></span>
+            <span class="legend-label">${{esc(row.label)}}</span>
+            <strong>${{fmt(value)}}</strong>
+            <em>${{pct(value, total)}}</em>
+          </div>
+        `);
+      }});
+      target.innerHTML = `
+        <div class="donut-wrap">
+          <div class="donut-chart" style="background: conic-gradient(${{segments.join(", ")}});">
+            <div class="donut-hole">
+              <span>Total</span>
+              <strong>${{fmt(total)}}</strong>
+            </div>
+          </div>
+          <div class="legend-list">${{legends.join("")}}</div>
+        </div>
+      `;
+    }}
+
+    function renderSearchStats(payload) {{
+      const stats = (payload || {{}}).stats || {{}};
+      const visibleMode = (payload || {{}}).stats_mode === "visible_results";
+      const cards = [
+        [visibleMode ? "Visible Records" : "Matching Records", stats.total_matches || 0, visibleMode ? "Records currently shown in the result list" : "Total matching rows"],
+        ["With Email", stats.contacts_with_email || 0, "Email coverage in the current group"],
+        ["With Phone", stats.contacts_with_any_phone || 0, "Phone coverage in the current group"],
+        ["Email + Phone", stats.contacts_with_email_and_phone || 0, "Best direct-reach subset in the current group"],
+        ["Company-Backed", stats.company_backed_contacts || 0, "Records with company names"],
+        ["Source-Backed", stats.source_backed_contacts || 0, "Records with a known source"]
+      ];
+      els.searchStats.innerHTML = cards.map(([label, value, note]) => `
+        <article class="stat-card">
+          <div class="stat-label">${{esc(label)}}</div>
+          <div class="stat-value">${{fmt(value)}}</div>
+          <div class="stat-note">${{esc(note)}}</div>
+        </article>
+      `).join("");
+      const total = ((payload || {{}}).stats || {{}}).total_matches || 0;
+      renderDistribution(els.searchTopTitles, payload.top_job_titles || [], total);
+      renderDonut(els.searchContactMix, payload.channel_coverage || [], total);
+      renderDistribution(els.searchTopIndustries, payload.top_industries || [], total);
+      renderDistribution(els.searchTopCountries, payload.top_countries || [], total);
+      renderDonut(els.searchSourceMix, payload.source_mix || [], total);
+      els.searchOverviewMeta.textContent = payload.stats_note || "Current search";
+      if (els.searchSummaryCard) els.searchSummaryCard.textContent = payload.stats_note || "Current search";
+      els.searchInsights.classList.add("visible");
+      if (els.overviewInsights) els.overviewInsights.classList.remove("visible");
+      if (els.emptyState) els.emptyState.style.display = "none";
+    }}
+
+    function renderResults(rows) {{
+      if (!rows || !rows.length) {{
+        els.results.innerHTML = '<div class="empty large-empty">No matching contacts found. Try a broader role, company, or location.</div>';
+        return;
+      }}
+      els.results.innerHTML = `
+        <div class="results-table-wrap">
+          <table class="results-table">
+            <thead>
+              <tr><th>Contact</th><th>Company</th><th>Location</th><th>Email</th><th>Status</th><th>Score</th></tr>
+            </thead>
+            <tbody>
+              ${{rows.map((row) => `
+                <tr class="results-row ${{String(state.activeId) === String(row.id) ? "active" : ""}}" data-id="${{row.id}}">
+                  <td><div class="cell-primary">${{esc(row.name || "Unnamed contact")}}</div><div class="cell-secondary">${{esc(row.job_title || "Unknown title")}}</div></td>
+                  <td>${{esc(row.company || "Independent")}}</td>
+                  <td>${{esc(row.location || "Unknown location")}}</td>
+                  <td>${{esc(row.email || "Unavailable")}}</td>
+                  <td><span class="status-pill">${{esc(row.email_verification_status || "unverified")}}</span></td>
+                  <td>${{esc(row.contact_score || 0)}}/99</td>
+                </tr>
+              `).join("")}}
+            </tbody>
+          </table>
+        </div>
+      `;
+      document.querySelectorAll(".results-row").forEach((node) => {{
+        node.addEventListener("click", () => loadProfile(node.dataset.id));
+      }});
+    }}
+
+    function renderProfile(payload) {{
+      if (!payload || payload.error) {{
+        els.profilePanel.innerHTML = `
+          <div class="panel-eyebrow">Profile</div>
+          <h2 class="profile-name">Select a contact</h2>
+          <div class="empty">${{esc((payload || {{}}).error || "Choose a result to see contact details.")}}</div>
+        `;
+        return;
+      }}
+      const c = payload.contact;
+      els.profilePanel.innerHTML = `
+        <div class="panel-eyebrow">Profile</div>
+        <h2 class="profile-name">${{esc(c.name)}}</h2>
+        <div class="profile-role">${{esc(c.job_title || "Unknown title")}}</div>
+        <div class="tag-row">
+          <span class="tag">${{esc(c.email_verification_status || "unverified")}}</span>
+          <span class="tag">${{esc(c.contact_score || 0)}}/99 score</span>
+        </div>
+        <div class="detail-grid">
+          <div class="detail-item"><span>Email</span><strong>${{esc(c.email || "Unavailable")}}</strong></div>
+          <div class="detail-item"><span>Phone</span><strong>${{esc(c.phone || "Unavailable")}}</strong></div>
+          <div class="detail-item"><span>Company</span><strong>${{esc(c.company || "Independent")}}</strong></div>
+          <div class="detail-item"><span>Location</span><strong>${{esc(c.location || "Unknown")}}</strong></div>
+          <div class="detail-item"><span>Industry</span><strong>${{esc(c.industry || "Unknown")}}</strong></div>
+          <div class="detail-item"><span>Source</span><strong>${{esc(c.source || "Not recorded")}}</strong></div>
+        </div>
+      `;
+    }}
+
+    async function loadSearchOverview() {{
+      if (!state.searchToken) return;
+      const res = await fetch(`/dashboards/api/facets?section=search_overview&search_token=${{encodeURIComponent(state.searchToken)}}`, {{ cache: "no-store" }});
+      if (!res.ok) return;
+      const data = await res.json();
+      const payload = data.payload || {{}};
+      state.currentSearchStats = payload;
+      renderSearchStats(payload);
+      const totalMatches = ((payload.stats || {{}}).total_matches || 0);
+      const visibleCount = (state.currentResults || []).length;
+      els.pageMeta.textContent = (payload.stats_mode === "visible_results")
+        ? `${{fmt(visibleCount)}} visible results`
+        : `${{fmt(visibleCount)}} visible results · ${{fmt(totalMatches)}} total matches`;
+    }}
+
+    async function fetchSuggestions() {{
+      const q = els.query.value.trim();
+      if (q.length < 2) {{
+        els.suggestions.innerHTML = "";
+        return;
+      }}
+      const res = await fetch(`/dashboards/api/suggestions?q=${{encodeURIComponent(q)}}&kind=all&limit=10`, {{ cache: "no-store" }});
+      if (!res.ok) return;
+      const data = await res.json();
+      els.suggestions.innerHTML = (data.suggestions || []).map((item) => `<option value="${{esc(item.label)}}"></option>`).join("");
+    }}
+
+    async function loadProfile(id) {{
+      state.activeId = id;
+      const res = await fetch(`/dashboards/api/profile/${{id}}`, {{ cache: "no-store" }});
+      if (!res.ok) return;
+      const data = await res.json();
+      renderProfile(data);
+      document.querySelectorAll(".results-row").forEach((node) => {{
+        node.classList.toggle("active", String(node.dataset.id) === String(id));
+      }});
+    }}
+
+    async function runSearch(cursor = "", page = 1) {{
+      if (state.loading) return;
+      state.loading = true;
+      els.searchBtn.disabled = true;
+      setFeedback("Searching contacts...");
+      try {{
+        const res = await fetch(`/dashboards/api/search?${{paramsFromForm(cursor).toString()}}`, {{ cache: "no-store" }});
+        if (!res.ok) throw new Error(`Search failed with status ${{res.status}}`);
+        const data = await res.json();
+        state.cursor = cursor;
+        state.page = page;
+        state.nextCursor = data.next_cursor || null;
+        state.hasMore = Boolean(data.has_more);
+        state.searchToken = data.search_token || "";
+        state.currentResults = data.results || [];
+        state.currentRuntime = data.runtime || {{}};
+        state.currentFilters = data.applied_filters || {{}};
+        state.currentSearchStats = data.page_insights || null;
+        els.heroSection.classList.add("compact");
+        renderFilterChips(state.currentFilters);
+        await refreshSuggestionBoxes();
+        renderResults(state.currentResults);
+        els.matchMeta.textContent = "Filtered result set";
+        els.pageMeta.textContent = `${{fmt((data.summary || {{}}).current_page_results || 0)}} visible results`;
+        els.prevPage.disabled = state.page <= 1;
+        els.nextPage.disabled = !state.hasMore;
+        setFeedback(`Showing records for your current search.`);
+        if (data.results && data.results.length) {{
+          await loadProfile(data.results[0].id);
+        }} else {{
+          renderProfile({{ error: "No matching contact profile available." }});
+        }}
+        await loadSearchOverview();
+      }} catch (error) {{
+        console.error(error);
+        setFeedback(error.message || "Search failed.", true);
+      }} finally {{
+        state.loading = false;
+        els.searchBtn.disabled = false;
+      }}
+    }}
+
+    async function runAiAssist() {{
+      els.aiPanel.textContent = "Generating a short search insight…";
+      const body = {{
+        q: els.query.value.trim(),
+        profession: els.profession.value.trim(),
+        industry: els.industry.value.trim(),
+        location: els.location.value.trim(),
+        email_domain: els.emailDomain.value.trim(),
+        company: els.company.value.trim(),
+        search_token: state.searchToken,
+        search_snapshot: {{
+          results: (state.currentResults || []).slice(0, 8),
+          applied_filters: state.currentFilters || {{}},
+          runtime: state.currentRuntime || {{}}
+        }}
+      }};
+      const res = await fetch(`/dashboards/api/ai/search-assist`, {{
+        method: "POST",
+        cache: "no-store",
+        headers: {{ "Content-Type": "application/json" }},
+        body: JSON.stringify(body)
+      }});
+      if (!res.ok) {{
+        els.aiPanel.textContent = "AI insight is unavailable right now.";
+        return;
+      }}
+      const data = await res.json();
+      const timings = data.timings || {{}};
+      const queries = (data.suggested_queries || []).map((item) => `<span class="tag">${{esc(item)}}</span>`).join("");
+      els.aiPanel.innerHTML = `
+        <div class="panel-eyebrow">AI Insight</div>
+        <div style="font-weight:600;margin:10px 0 8px;">${{esc(data.summary || "No insight available.")}}</div>
+        <div class="muted" style="margin-bottom:12px;">${{esc(data.status || "unknown")}} · ${{esc(data.model || "unknown")}} · total=${{esc(timings.model_total_ms ?? "n/a")}}ms</div>
+        <div class="tag-row">${{queries || '<span class="muted">No follow-up suggestions.</span>'}}</div>
+      `;
+    }}
+
+    function exportCurrentSearch() {{
+      const params = new URLSearchParams({{
+        q: els.query.value.trim(),
+        profession: els.profession.value.trim(),
+        industry: els.industry.value.trim(),
+        location: els.location.value.trim(),
+        email_domain: els.emailDomain.value.trim(),
+        company: els.company.value.trim(),
+        search_token: state.searchToken
+      }});
+      window.location.href = `/dashboards/export.csv?${{params.toString()}}`;
+    }}
+
+    els.searchForm.addEventListener("submit", (event) => {{
+      event.preventDefault();
+      state.cursorStack = [];
+      runSearch("", 1);
+    }});
+    els.query.addEventListener("input", fetchSuggestions);
+    els.aiBtn.addEventListener("click", runAiAssist);
+    els.inlineExportBtn.addEventListener("click", exportCurrentSearch);
+    els.prevPage.addEventListener("click", () => {{
+      if (!state.cursorStack.length) return;
+      const previousCursor = state.cursorStack.pop();
+      runSearch(previousCursor, Math.max(1, state.page - 1));
+    }});
+    els.nextPage.addEventListener("click", () => {{
+      if (!state.hasMore || !state.nextCursor) return;
+      state.cursorStack.push(state.cursor);
+      runSearch(state.nextCursor, state.page + 1);
+    }});
+    document.querySelectorAll(".example-chip").forEach((node) => {{
+      node.addEventListener("click", () => {{
+        els.query.value = node.dataset.query || "";
+        state.cursorStack = [];
+        runSearch("", 1);
+      }});
+    }});
+
+    els.prevPage.disabled = state.page <= 1;
+    els.nextPage.disabled = !state.hasMore;
+    if (state.currentResults && state.currentResults.length) {{
+      renderResults(state.currentResults);
+    }}
+    if (state.searchToken && state.currentSearchStats) {{
+      renderFilterChips(state.currentFilters || {{}});
+      refreshSuggestionBoxes();
+      renderSearchStats(state.currentSearchStats);
+      if ((state.currentSearchStats || {{}}).stats_mode === "visible_results") {{
+        els.pageMeta.textContent = `${{fmt((state.currentResults || []).length)}} visible results`;
+      }} else {{
+        els.pageMeta.textContent = `${{fmt((state.currentResults || []).length)}} visible results · ${{fmt(((state.currentSearchStats || {{}}).stats || {{}}).total_matches || 0)}} total matches`;
+      }}
+      if (els.emptyState) els.emptyState.style.display = "none";
+    }} else if (state.searchToken) {{
+      refreshSuggestionBoxes();
+      loadSearchOverview();
+    }}
+  </script>
+</body>
+</html>"""

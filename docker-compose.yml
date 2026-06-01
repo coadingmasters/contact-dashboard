@@ -1,0 +1,64 @@
+services:
+  dashboard:
+    build: .
+    container_name: prospect-dashboard-1
+    environment:
+      DB_HOST: "127.0.0.1"
+      DB_PORT: "3306"
+      DB_USER: "verifier_app"
+      DB_PASSWORD: "Talha123!"
+      DB_NAME: "totaldata"
+      DASHBOARD_PAGE_SIZE: "10"
+      DASHBOARD_MAX_EXPORT_ROWS: "250000"
+      DASHBOARD_MAX_ID: "0"
+      DASHBOARD_SOURCE_TABLE: "emails_with_jobs_20260411"
+      DASHBOARD_AUTH_ENABLED: "true"
+      DASHBOARD_SESSION_SECRET: "contact-dashboard-live-session-2026-04-12"
+      DASHBOARD_SESSION_COOKIE_NAME: "contact_dashboard_session"
+      DASHBOARD_SESSION_HTTPS_ONLY: "true"
+      DASHBOARD_ADMIN_EMAIL: "admin@live.skalemail.com"
+      DASHBOARD_ADMIN_PASSWORD: "SkalemailDash!2026"
+      SEARCH_V2_ENABLED: "true"
+      OPENSEARCH_ENABLED: "true"
+      OPENSEARCH_URL: "http://127.0.0.1:9200"
+      OPENSEARCH_INDEX: "contact_dashboard_contacts"
+      OPENSEARCH_TIMEOUT_MS: "900"
+      SUGGEST_V2_ENABLED: "true"
+      FACETS_ASYNC_ENABLED: "true"
+      AI_ASSIST_ENABLED: "true"
+      AI_ASSIST_TIMEOUT_MS: "3000"
+      AI_ASSIST_CACHE_SECONDS: "900"
+      AI_ASSIST_NUM_PREDICT: "24"
+      AI_ASSIST_NUM_CTX: "256"
+      AI_ASSIST_KEEP_ALIVE: "30m"
+      AI_ASSIST_WARMUP_ENABLED: "true"
+      OLLAMA_URL: "http://127.0.0.1:11434"
+      OLLAMA_MODEL: "gemma3:1b"
+    network_mode: "host"
+    restart: unless-stopped
+
+  opensearch:
+    image: opensearchproject/opensearch:2.15.0
+    container_name: contact-dashboard-opensearch-1
+    environment:
+      discovery.type: "single-node"
+      plugins.security.disabled: "true"
+      bootstrap.memory_lock: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms2g -Xmx2g"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+    ports:
+      - "127.0.0.1:9200:9200"
+      - "127.0.0.1:9600:9600"
+    restart: unless-stopped
+
+volumes:
+  opensearch-data:
